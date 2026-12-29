@@ -444,6 +444,36 @@ function fold(title, open, ...kids) {
   return h('details', { class: 'card fold', open }, s, h('div', { class: 'foldbody' }, ...kids));
 }
 function card(title, ...kids) { return h('div', { class: 'card' }, typeof title === 'string' ? h('h2', null, title) : title, ...kids); }
+/* 지출 조각 바깥에 종목별 띠를 붙인 도넛 (메인: 지출/저축/남은 돈) */
+function donutSplit(main, outer, { size = 230, center } = {}) {
+  const ns = 'http://www.w3.org/2000/svg', C = size / 2, R = size * 0.34, r = R * 0.6, gap = size * 0.03, band = size * 0.1;
+  const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('width', size); svg.setAttribute('height', size);
+  const p = (a, rad) => [C + rad * Math.cos(a), C + rad * Math.sin(a)];
+  const arc = (a1, a2, ro, ri, color, title, op) => {
+    if (a2 - a1 >= Math.PI * 2) a2 = a1 + Math.PI * 2 - 0.0001;
+    const big = a2 - a1 > Math.PI ? 1 : 0, [x1, y1] = p(a1, ro), [x2, y2] = p(a2, ro), [x3, y3] = p(a2, ri), [x4, y4] = p(a1, ri);
+    const e = document.createElementNS(ns, 'path');
+    e.setAttribute('d', `M${x1},${y1} A${ro},${ro} 0 ${big} 1 ${x2},${y2} L${x3},${y3} A${ri},${ri} 0 ${big} 0 ${x4},${y4} Z`);
+    e.setAttribute('fill', color); e.setAttribute('stroke', '#fff'); e.setAttribute('stroke-width', '1.5'); if (op) e.setAttribute('opacity', op);
+    const t = document.createElementNS(ns, 'title'); t.textContent = title; e.append(t); svg.append(e);
+  };
+  const total = sum(main, i => Math.max(0, i.value)) || 1;
+  let a = -Math.PI / 2, expRange = null;
+  main.forEach((it, i) => {
+    const v = Math.max(0, it.value); if (!v) return; const a2 = a + v / total * Math.PI * 2;
+    arc(a, a2, R, r, it.color, `${it.label}: ${wonU(v)} (${pct(v / total)})`);
+    if (i === 0) expRange = [a, a2]; a = a2;
+  });
+  const ot = sum(outer, i => Math.max(0, i.value));
+  if (expRange && ot) {
+    let b = expRange[0]; const span = expRange[1] - expRange[0];
+    outer.forEach(it => { const v = Math.max(0, it.value); if (!v) return; const b2 = b + v / ot * span; arc(b, b2, R + gap + band, R + gap, it.color, `${it.label}: ${wonU(v)} (지출의 ${pct(v / ot)})`); b = b2; });
+  }
+  if (center) { const tx = document.createElementNS(ns, 'text'); tx.setAttribute('x', C); tx.setAttribute('y', C + 5); tx.setAttribute('text-anchor', 'middle'); tx.setAttribute('font-size', '15'); tx.setAttribute('font-weight', '700'); tx.setAttribute('fill', '#1d2433'); tx.textContent = center; svg.append(tx); }
+  const lg = (items, base, label) => h('div', { class: 'legend' }, label ? h('div', { class: 'c-sub', style: 'font-size:12px;font-weight:600' }, label) : null,
+    items.filter(i => i.value > 0).map(it => h('div', null, h('span', { class: 'dot', style: `background:${it.color}` }), `${it.label} `, h('b', null, pct(it.value / base)), h('span', { class: 'c-sub' }, ` · ${won(it.value)}`))));
+  return h('div', { class: 'donutwrap' }, svg, h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, lg(main, total, '수입 대비'), ot ? lg(outer, ot, '지출 안에서 (바깥 띠)') : null));
+}
 /* =================== 주간 기록 (매일 쓰는 지출 다이어리) =================== */
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -599,13 +629,11 @@ function viewMonth() {
     stat('남은 돈 (현금 잔액)', () => wonU(T().bal), 'c-bal'));
 
   const ratio = card('수입 대비 지출·저축 비율', bindNode(h('div'), () => {
-    const t = T(), REDS = ['#e5604d', '#ef8a5b', '#d9485f', '#f2a68a', '#c2410c', '#fb923c', '#e11d48', '#f4b4a4', '#b91c1c', '#fda4af', '#9f1239', '#fdba74'];
+    const t = T(), REDS = ['#c0392b', '#ef8a5b', '#d9485f', '#f2a68a', '#a3341f', '#fb923c', '#e11d48', '#f4b4a4', '#7f1d1d', '#fda4af', '#9f1239', '#fdba74'];
     const by = {}; for (const r of m.expenses) { const k = kindOf(r); by[k] = (by[k] || 0) + num(r.amount); }
     const kinds = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-    const items = kinds.map(([k, v], i) => ({ label: '지출 · ' + k, value: v, color: REDS[i % REDS.length] }));
-    const d = donut([...items, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], { center: t.inc ? pct((t.exp) / t.inc) : '' });
-    d.querySelector('.legend').prepend(h('div', { class: 'c-sub', style: 'font-size:12px' }, `지출 합계 ${wonU(t.exp)} (수입의 ${t.inc ? pct(t.exp / t.inc) : '-'})`));
-    return d;
+    const items = kinds.map(([k, v], i) => ({ label: k, value: v, color: REDS[i % REDS.length] }));
+    return donutSplit([{ label: '지출', value: t.exp, color: '#e5604d' }, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], items, { center: t.inc ? pct(t.exp / t.inc) : '' });
   }));
   const groupChips = bindNode(h('div'), () => h('div', { class: 'chips' }, [...new Set(m.expenses.map(r => r.group))].map(g => tintChip(g, won(sum(m.expenses.filter(r => r.group === g), r => r.amount))))));
   const detailTotal = c => catTotal(S.month, c);
