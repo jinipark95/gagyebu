@@ -629,7 +629,7 @@ function viewMonth() {
     stat('남은 돈 (현금 잔액)', () => wonU(T().bal), 'c-bal'));
 
   const ratio = card('수입 대비 지출·저축 비율', bindNode(h('div'), () => {
-    const t = T(), REDS = ['#c0392b', '#ef8a5b', '#d9485f', '#f2a68a', '#a3341f', '#fb923c', '#e11d48', '#f4b4a4', '#7f1d1d', '#fda4af', '#9f1239', '#fdba74'];
+    const t = T(), REDS = ['#e5604d', '#3b82f6', '#22a06b', '#f5b400', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#84cc16', '#a16207', '#64748b'];
     const by = {}; for (const r of m.expenses) { const k = kindOf(r); by[k] = (by[k] || 0) + num(r.amount); }
     const kinds = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     const items = kinds.map(([k, v], i) => ({ label: k, value: v, color: REDS[i % REDS.length] }));
