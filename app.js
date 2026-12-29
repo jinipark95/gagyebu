@@ -173,6 +173,22 @@ async function syncFromDrive() {
 }
 /* ---------- 데이터 구조 ---------- */
 const EXP_GROUPS = ['고정', '비고정', '신용카드', '현금'];
+const EXP_KINDS = ['주거비', '공과금', '통신비', '보험', '교통비', '구독료', '카드값(변동지출)', '할부', '경조사·모임', '현금 지출', '기타'];
+function guessKind(n = '') {
+  const s = String(n).replace(/\s/g, '');
+  if (/월세|관리비|주거|전세|대출이자/.test(s)) return '주거비';
+  if (/통신|인터넷|휴대폰|핸드폰/.test(s)) return '통신비';
+  if (/보험/.test(s)) return '보험';
+  if (/전기|가스|수도|공과금/.test(s)) return '공과금';
+  if (/교통|버스|지하철|택시|주유/.test(s)) return '교통비';
+  if (/구독|넷플릭스|유튜브/.test(s)) return '구독료';
+  if (/카드$|신용카드|체크카드/.test(s)) return '카드값(변동지출)';
+  if (/경조사|곗돈|축의|부의|회비|모임|선물/.test(s)) return '경조사·모임';
+  if (/할부|\(\d+\/\d+\)|\d+\/\d+\)|회차/.test(s)) return '할부';
+  if (/현금/.test(s)) return '현금 지출';
+  return '기타';
+}
+const kindOf = r => r.kind || guessKind(r.name);
 const DEFAULT_DETAILS = ['식비', '생필품/생활', '쇼핑', '교통', '사회/문화', '여행', '기타'];
 function blankMonth() {
   return { income: [], expenses: [], savings: [], details: DEFAULT_DETAILS.map(n => ({ name: n, rows: [] })), review: '', memo: '' };
@@ -203,6 +219,7 @@ function migrate(d) {
   d.savingsPlan ||= { periods: [] }; d.invest ||= { accounts: [], holdings: [] };
   d.assets ||= { items: [] }; d.goals ||= []; d.daily ||= {}; d.weeks ||= {};
   for (const m of Object.values(d.months)) { m.details ||= []; m.income ||= []; m.expenses ||= []; m.savings ||= []; }
+  if (!d.settings.kindV1) { for (const mo of Object.values(d.months)) for (const r of mo.expenses) r.kind ||= guessKind(r.name); d.settings.kindV1 = true; }
   if (!d.settings.catsV2) { // 쇼핑·기타 분류를 한 번만 자동 추가
     for (const m of Object.values(d.months)) {
       const has = n => m.details.some(c => c.name === n);
@@ -326,10 +343,13 @@ function editTable({ rows, cols, newRow, addLabel = '+ 행 추가', foot, rowCla
       if (c.cls) cell.classList.add(...c.cls.split(' '));
       tr.append(cell);
     }
-    tr.append(h('td', { class: 'act' }, h('button', { title: '삭제', onclick: () => {
+    const handle = h('span', { class: 'grip', title: '끌어서 줄 위치 옮기기' }, '⠿');
+    handle.addEventListener('pointerdown', e => startDrag(e, tr, r));
+    tr._row = r;
+    tr.append(h('td', { class: 'act' }, h('div', { class: 'actin' }, handle, h('button', { title: '삭제', onclick: () => {
       if ((r.name || '').trim() && !confirm(`'${r.name}' 행을 지울까요?`)) return;
       if (remove) remove(r); rows.splice(rows.indexOf(r), 1); save(); rerender(); onStructure?.();
-    } }, '✕')));
+    } }, '✕'))));
     return tr;
   }
   const table = h('table', { class: 't' },
@@ -340,6 +360,27 @@ function editTable({ rows, cols, newRow, addLabel = '+ 행 추가', foot, rowCla
     if (typeof f.v === 'function') bind(td, f.v); else td.textContent = f.v ?? '';
     return td;
   }), h('td'))));
+  // 줄 끌어서 옮기기 (마우스·터치 모두)
+  function startDrag(e, tr, r) {
+    e.preventDefault(); const trs = () => [...tbody.children];
+    tr.classList.add('dragging'); let target = null, after = false;
+    const move = ev => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('tr');
+      trs().forEach(x => x.classList.remove('drop-before', 'drop-after'));
+      if (!el || el.parentNode !== tbody || el === tr) { target = null; return; }
+      const b = el.getBoundingClientRect(); after = ev.clientY > b.top + b.height / 2; target = el;
+      el.classList.add(after ? 'drop-after' : 'drop-before');
+    };
+    const up = () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up);
+      trs().forEach(x => x.classList.remove('drop-before', 'drop-after', 'dragging'));
+      if (!target) return;
+      const from = rows.indexOf(r); rows.splice(from, 1);
+      let to = rows.indexOf(target._row) + (after ? 1 : 0); rows.splice(to, 0, r);
+      save(); rerender(); onStructure?.();
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  }
   tbody.replaceChildren(...rows.map(rowEl));
   const wrap = h('div', null, h('div', { class: 'tw' }, table),
     h('button', { class: 'add', onclick: () => { rows.push(newRow()); save(); rerender(); onStructure?.(); const ins = tbody.lastChild?.querySelector('input[type=text]'); ins?.focus(); } }, addLabel));
@@ -558,7 +599,13 @@ function viewMonth() {
     stat('남은 돈 (현금 잔액)', () => wonU(T().bal), 'c-bal'));
 
   const ratio = card('수입 대비 지출·저축 비율', bindNode(h('div'), () => {
-    const t = T(); return donut([{ label: '지출', value: t.exp, color: '#e5604d' }, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], { center: t.inc ? pct((t.exp) / t.inc) : '' });
+    const t = T(), REDS = ['#e5604d', '#ef8a5b', '#d9485f', '#f2a68a', '#c2410c', '#fb923c', '#e11d48', '#f4b4a4', '#b91c1c', '#fda4af', '#9f1239', '#fdba74'];
+    const by = {}; for (const r of m.expenses) { const k = kindOf(r); by[k] = (by[k] || 0) + num(r.amount); }
+    const kinds = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    const items = kinds.map(([k, v], i) => ({ label: '지출 · ' + k, value: v, color: REDS[i % REDS.length] }));
+    const d = donut([...items, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], { center: t.inc ? pct((t.exp) / t.inc) : '' });
+    d.querySelector('.legend').prepend(h('div', { class: 'c-sub', style: 'font-size:12px' }, `지출 합계 ${wonU(t.exp)} (수입의 ${t.inc ? pct(t.exp / t.inc) : '-'})`));
+    return d;
   }));
   const groupChips = bindNode(h('div'), () => h('div', { class: 'chips' }, [...new Set(m.expenses.map(r => r.group))].map(g => tintChip(g, won(sum(m.expenses.filter(r => r.group === g), r => r.amount))))));
   const detailTotal = c => catTotal(S.month, c);
@@ -571,10 +618,10 @@ function viewMonth() {
   const expenses = card(h('h2', null, '월 지출', h('small', { class: 'grow' }), bind(h('small'), () => wonU(T().exp))), groupChips,
     editTable({ rows: m.expenses, tint: r => r.group, newRow: () => ({ group: m.expenses.at(-1)?.group || '고정', name: '', due: '', amount: 0, expected: 0, note: '', card: false }),
       onStructure: refresh,
-      cols: [{ key: 'group', label: '구분', type: 'select', options: EXP_GROUPS }, { key: 'name', label: '항목', w: '220px' }, { key: 'due', label: '기한', w: '150px' },
+      cols: [{ key: 'group', label: '구분', type: 'select', options: EXP_GROUPS }, { key: 'name', label: '항목', w: '200px' }, { key: 'kind', label: '지출 종목', type: 'select', empty: '자동 분류', options: EXP_KINDS, custom: true, ask: '지출 종목 이름을 입력해 주세요 (예: 반려동물, 자기계발)', w: '120px' }, { key: 'due', label: '기한', w: '130px' },
         { key: 'amount', label: '금액', type: 'num', w: '100px' }, { key: 'expected', label: '예상/참고', type: 'num', w: '90px', ph: '', blankZero: true }, { key: 'note', label: '비고', w: '160px' },
         { key: 'card', label: '카드대금', type: 'check' }] }),
-    h('div', { class: 'note' }, '‘카드대금’에 체크한 줄은 아래 변동 지출 상세와 맞춰보는 데 쓰여요. 합계에는 ‘금액’ 칸만 들어가요.'));
+    h('div', { class: 'note' }, '‘지출 종목’은 위 비율 그래프에서 지출을 나눠 보여줄 때 쓰여요. ‘카드대금’에 체크한 줄은 아래 변동 지출 상세와 맞춰보는 데 쓰여요. 줄 오른쪽 ⠿를 끌면 위치를 옮길 수 있어요.'));
   const savings = card(h('h2', null, '월 저축', h('small', { class: 'grow' }), bind(h('small'), () => wonU(T().sav))),
     editTable({ rows: m.savings, newRow: () => ({ name: '', date: '', amount: 0, note: '' }),
       cols: [{ key: 'name', label: '항목', w: '220px' }, { key: 'date', label: '날짜', w: '110px' }, { key: 'amount', label: '금액', type: 'num', w: '120px' }, { key: 'note', label: '비고', w: '160px' }] }));

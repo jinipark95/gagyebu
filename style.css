@@ -152,3 +152,11 @@ table.t td.total{background:#f6fbe9;color:var(--accent-ink);font-weight:800;font
 table.t th.total{background:#f6fbe9;color:var(--accent-ink);font-weight:800;text-align:right;padding-right:12px}
 
 table.t th.ctr{text-align:center}
+
+td.act{width:52px}
+.actin{display:flex;align-items:center;gap:0;justify-content:flex-end}
+.grip{cursor:grab;color:#c3c8d2;padding:4px 4px;font-size:15px;touch-action:none;user-select:none}
+.grip:hover{color:var(--accent-ink)}
+table.t tr.dragging{opacity:.45}
+table.t tr.drop-before td{box-shadow:inset 0 3px 0 var(--accent)}
+table.t tr.drop-after td{box-shadow:inset 0 -3px 0 var(--accent)}
