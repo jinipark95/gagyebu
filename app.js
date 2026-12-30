@@ -653,8 +653,8 @@ function viewMonth() {
     return [...merged.values()].filter(i => i.value > 0).sort((a, b) => b.value - a.value);
   };
   const ratio = card('수입 대비 지출·저축 비율', bindNode(h('div'), () => { const t = T();
-    return donut([{ label: '지출', value: t.exp, color: '#e5604d' }, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], { center: t.inc ? pct(t.exp / t.inc) : '' }); }));
-  const kindChart = card('지출 종목별 분류', bindNode(h('div'), () => donut(kindItems(), { center: Math.round(T().exp / 10000).toLocaleString() + '만' })));
+    return donut([{ label: '지출', value: t.exp, color: '#e5604d' }, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }]); }));
+  const kindChart = card('지출 종목별 분류', bindNode(h('div'), () => donut(kindItems())));
   const groupChips = bindNode(h('div'), () => h('div', { class: 'chips' }, [...new Set(m.expenses.map(r => r.group))].map(g => tintChip(g, won(sum(m.expenses.filter(r => r.group === g), r => r.amount))))));
   const detailTotal = c => catTotal(S.month, c);
   const catChart = card('변동 지출 분류(고정지출 제외)', bindNode(h('div'), () => donut(m.details.map(c => ({ label: c.name, value: detailTotal(c), color: catColor(c.name) })))));
