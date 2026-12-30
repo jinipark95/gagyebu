@@ -635,8 +635,8 @@ function viewMonth() {
     stat('총 저축', () => wonU(T().sav), 'c-sav', () => T().inc ? `저축률 ${pct(T().sav / T().inc)}` : ''),
     stat('남은 돈 (현금 잔액)', () => wonU(T().bal), 'c-bal'));
 
-  const ratio = card('수입 대비 지출·저축 비율', bindNode(h('div'), () => {
-    const t = T(), CARD = '카드값(변동지출)';
+  const kindItems = () => {
+    const CARD = '카드값(변동지출)';
     const by = {}; for (const r of m.expenses) { const k = kindOf(r); by[k] = (by[k] || 0) + num(r.amount); }
     const kinds = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     const cardKids = () => {
@@ -650,9 +650,11 @@ function viewMonth() {
     const merged = new Map(), add = (label, value) => { const k = catKey(label), e = merged.get(k); if (e) e.value += value; else merged.set(k, { label, value, color: catColor(label) }); };
     for (const [k, v] of kinds) if (k !== CARD) add(k, v);
     if (by[CARD]) for (const c of cardKids()) add(c.label, c.value);
-    const items = [...merged.values()].filter(i => i.value > 0).sort((a, b) => b.value - a.value);
-    return donutSplit([{ label: '지출', value: t.exp, color: '#e5604d' }, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], items, { center: t.inc ? pct(t.exp / t.inc) : '' });
-  }));
+    return [...merged.values()].filter(i => i.value > 0).sort((a, b) => b.value - a.value);
+  };
+  const ratio = card('수입 대비 지출·저축 비율', bindNode(h('div'), () => { const t = T();
+    return donut([{ label: '지출', value: t.exp, color: '#e5604d' }, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], { center: t.inc ? pct(t.exp / t.inc) : '' }); }));
+  const kindChart = card('지출 종목별 분류', bindNode(h('div'), () => donut(kindItems(), { center: Math.round(T().exp / 10000).toLocaleString() + '만' })));
   const groupChips = bindNode(h('div'), () => h('div', { class: 'chips' }, [...new Set(m.expenses.map(r => r.group))].map(g => tintChip(g, won(sum(m.expenses.filter(r => r.group === g), r => r.amount))))));
   const detailTotal = c => catTotal(S.month, c);
   const catChart = card('변동 지출 분류(고정지출 제외)', bindNode(h('div'), () => donut(m.details.map(c => ({ label: c.name, value: detailTotal(c), color: catColor(c.name) })))));
@@ -697,7 +699,7 @@ function viewMonth() {
       h('div', { class: 'k' }, '차이 (아직 안 적은 카드 사용)'), bind(h('div', { class: 'v c-exp' }), () => wonU(cardBill() - cardDetail()))));
 
   return h('div', null, bar, stats,
-    h('div', { class: 'grid2' }, ratio, catChart),
+    h('div', { class: 'grid3' }, ratio, kindChart, catChart),
     income, expenses, savings,
     h('div', { class: 'card', style: 'padding:12px 16px' }, h('h2', { style: 'margin:0' }, '변동 지출 상세 (카드·현금 사용 내역)', h('small', null, '눌러서 펼치기'), h('span', { class: 'grow' }),
       h('button', { class: 'ghost', onclick: () => { m.details.push({ name: '새 분류', rows: [] }); save(); drawDetails(); refresh(); } }, '+ 분류 추가'))),
