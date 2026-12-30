@@ -388,6 +388,11 @@ function editTable({ rows, cols, newRow, addLabel = '+ 행 추가', foot, rowCla
 }
 /* ---------- 차트 (SVG) ---------- */
 const PALETTE = ['#a5cf52', '#1f9d74', '#f0a43a', '#e5604d', '#8b5cf6', '#14b8c4', '#d946ef', '#84a13a', '#64748b', '#f472b6', '#0ea5e9', '#a16207'];
+const CAT_COLORS = { '식': '#a5cf52', '생필품/생활': '#1f9d74', '생필품': '#1f9d74', '생활': '#1f9d74', '쇼핑': '#f0a43a', '교통': '#e5604d', '사회/문화': '#8b5cf6', '문화': '#8b5cf6', '지인선물': '#14b8c4', '선물': '#14b8c4', '기타': '#d946ef',
+  '주거': '#3b82f6', '할부': '#475569', '경조사': '#eab308', '경조사·모임': '#eab308', '모임': '#ec4899', '통신': '#0ea5e9', '보험': '#a16207', '구독료': '#6366f1', '회': '#84cc16', '공과금': '#0f766e', '현금지출': '#fb7185', '의료': '#be123c', '미분류': '#cbd5e1', '카드값(변동지출)': '#94a3b8' };
+const CAT_POOL = ['#7c3aed', '#059669', '#db2777', '#2563eb', '#ca8a04', '#0891b2', '#9333ea', '#65a30d', '#c2410c', '#4f46e5', '#0d9488', '#b45309'];
+const catKey = n => { let k = String(n || '').replace(/\s+/g, ''); if (k.length > 1 && k.endsWith('비')) k = k.slice(0, -1); return k; };
+function catColor(n) { const k = catKey(n); if (CAT_COLORS[k]) return CAT_COLORS[k]; let x = 0; for (const ch of k) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return CAT_POOL[x % CAT_POOL.length]; }
 function donut(items, { size = 150, center } = {}) {
   const ns = 'http://www.w3.org/2000/svg', R = size / 2, r = R * 0.62;
   const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('width', size); svg.setAttribute('height', size);
@@ -467,11 +472,13 @@ function donutSplit(main, outer, { size = 230, center } = {}) {
   const ot = sum(outer, i => Math.max(0, i.value));
   if (expRange && ot) {
     let b = expRange[0]; const span = expRange[1] - expRange[0];
-    outer.forEach(it => { const v = Math.max(0, it.value); if (!v) return; const b2 = b + v / ot * span; arc(b, b2, R + gap + band, R + gap, it.color, `${it.label}: ${wonU(v)} (지출의 ${pct(v / ot)})`); b = b2; });
+    const segs = outer.flatMap(it => it.children?.length ? it.children.map(c => ({ ...c, label: `${it.label} · ${c.label}`, value: c.value * (it.value / (sum(it.children, x => Math.max(0, x.value)) || 1)) })) : [it]);
+    segs.forEach(it => { const v = Math.max(0, it.value); if (!v) return; const b2 = b + v / ot * span; arc(b, b2, R + gap + band, R + gap, it.color, `${it.label}: ${wonU(v)} (지출의 ${pct(v / ot)})`); b = b2; });
   }
   if (center) { const tx = document.createElementNS(ns, 'text'); tx.setAttribute('x', C); tx.setAttribute('y', C + 5); tx.setAttribute('text-anchor', 'middle'); tx.setAttribute('font-size', '15'); tx.setAttribute('font-weight', '700'); tx.setAttribute('fill', '#1d2433'); tx.textContent = center; svg.append(tx); }
+  const row = (it, base, sub) => h('div', sub ? { style: 'padding-left:18px;font-size:12.5px' } : null, h('span', { class: 'dot', style: `background:${it.color}` + (it.children?.length ? ';background:none;border:2px dashed ' + it.color : '') }), `${sub ? '└ ' : ''}${it.label} `, h('b', null, pct(it.value / base)), h('span', { class: 'c-sub' }, ` · ${won(it.value)}`));
   const lg = (items, base, label) => h('div', { class: 'legend' }, label ? h('div', { class: 'c-sub', style: 'font-size:12px;font-weight:600' }, label) : null,
-    items.filter(i => i.value > 0).map(it => h('div', null, h('span', { class: 'dot', style: `background:${it.color}` }), `${it.label} `, h('b', null, pct(it.value / base)), h('span', { class: 'c-sub' }, ` · ${won(it.value)}`))));
+    items.filter(i => i.value > 0).flatMap(it => [row(it, base), ...(it.children || []).filter(c => c.value > 0).map(c => row(c, base, true))]));
   return h('div', { class: 'donutwrap' }, svg, h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, lg(main, total, '수입 대비'), ot ? lg(outer, ot, '지출 안에서 (바깥 띠)') : null));
 }
 /* =================== 주간 기록 (매일 쓰는 지출 다이어리) =================== */
@@ -629,15 +636,23 @@ function viewMonth() {
     stat('남은 돈 (현금 잔액)', () => wonU(T().bal), 'c-bal'));
 
   const ratio = card('수입 대비 지출·저축 비율', bindNode(h('div'), () => {
-    const t = T(), REDS = ['#e5604d', '#3b82f6', '#22a06b', '#f5b400', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#84cc16', '#a16207', '#64748b'];
+    const t = T(), CARD = '카드값(변동지출)';
     const by = {}; for (const r of m.expenses) { const k = kindOf(r); by[k] = (by[k] || 0) + num(r.amount); }
     const kinds = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-    const items = kinds.map(([k, v], i) => ({ label: k, value: v, color: REDS[i % REDS.length] }));
+    const cardKids = () => {
+      const kids = m.details.map(c => ({ label: c.name, value: catNonCash(S.month, c), color: catColor(c.name) }));
+      const orph = sum(orphanRows(S.month).filter(r => !r.cash), r => r.amount);
+      if (orph) { const e = kids.find(k => catKey(k.label) === '기타'); if (e) e.value += orph; else kids.push({ label: '기타', value: orph, color: catColor('기타') }); }
+      const out = kids.filter(k => k.value > 0).sort((a, b) => b.value - a.value), rest = (by[CARD] || 0) - sum(out, k => k.value);
+      if (rest > 0) out.push({ label: '미분류', value: rest, color: catColor('미분류') });
+      return out;
+    };
+    const items = kinds.map(([k, v]) => ({ label: k, value: v, color: catColor(k), children: k === CARD ? cardKids() : null }));
     return donutSplit([{ label: '지출', value: t.exp, color: '#e5604d' }, { label: '저축', value: t.sav, color: '#5b8db8' }, { label: '남은 돈', value: Math.max(0, t.bal), color: '#f0a43a' }], items, { center: t.inc ? pct(t.exp / t.inc) : '' });
   }));
   const groupChips = bindNode(h('div'), () => h('div', { class: 'chips' }, [...new Set(m.expenses.map(r => r.group))].map(g => tintChip(g, won(sum(m.expenses.filter(r => r.group === g), r => r.amount))))));
   const detailTotal = c => catTotal(S.month, c);
-  const catChart = card('변동 지출 분류', bindNode(h('div'), () => donut(m.details.map(c => ({ label: c.name, value: detailTotal(c) })))));
+  const catChart = card('변동 지출 분류', bindNode(h('div'), () => donut(m.details.map(c => ({ label: c.name, value: detailTotal(c), color: catColor(c.name) })))));
 
   const income = card(h('h2', null, '월 수입', h('small', { class: 'grow' }), bind(h('small'), () => wonU(T().inc))),
     editTable({ rows: m.income, newRow: () => ({ name: '', amount: 0, note: '' }),
@@ -704,7 +719,7 @@ function viewTrend() {
       stat('월 평균 저축', () => wonU(avg(r => r.sav)), 'c-sav'), stat('누적 저축', () => wonU(sum(rows, r => r.sav)), 'c-sav', () => `${rows.length}개월`)),
     card('월별 수입 · 지출 · 저축 (최근 12개월)', barChart(recent.map(r => `${+r.k.slice(5)}월`), [
       { name: '수입', color: '#5e9a48', values: recent.map(r => r.inc) }, { name: '지출', color: '#e5604d', values: recent.map(r => r.exp) }, { name: '저축', color: '#5b8db8', values: recent.map(r => r.sav) }])),
-    card('변동 지출 분류별 추이', barChart(recent.map(r => `${+r.k.slice(5)}월`), catNames.slice(0, 6).map((n, i) => ({ name: n, color: PALETTE[i], values: recent.map(r => sum(D.months[r.k].details.filter(c => c.name === n), c => catTotal(r.k, c))) })))),
+    card('변동 지출 분류별 추이', barChart(recent.map(r => `${+r.k.slice(5)}월`), catNames.slice(0, 6).map((n, i) => ({ name: n, color: catColor(n), values: recent.map(r => sum(D.months[r.k].details.filter(c => c.name === n), c => catTotal(r.k, c))) })))),
     card('월별 요약', h('div', { class: 'tw' }, h('table', { class: 't' },
       h('thead', null, h('tr', null, ['월', '수입', '지출', '저축', '남은 돈', '저축률'].map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
       h('tbody', null, rows.slice().reverse().map(r => h('tr', { style: 'cursor:pointer', onclick: () => { S.month = r.k; S.view = 'month'; render(); } },
